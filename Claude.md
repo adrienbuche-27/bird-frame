@@ -82,7 +82,7 @@ The owner moved to two Pis: **`lili-birds`** (Pi 3A+, 512 MB, Raspberry Pi OS Li
 
 - **Station:** `frame/install.sh --publish` writes `publish_dir` (`<EXTRACTED>/frame`, served by Caddy's catch-all at `/frame/`), `shoot_dsf = 1`, `schedule = "sun"`, and adds `Nice=19`, `IOSchedulingClass=idle`, `OOMScoreAdjust=800` to the unit. `display.py` captures as usual, then `publish_frame` writes `frame.png` and then `frame.json` (`signature`, `rendered_at`, size) atomically instead of pushing to a panel.
 - **Zero W:** `install.sh --from-station http://<station>` (image mode) writes `image_url` and `image_signature_url` and a 5-minute timer. `display.py` takes the signature from `frame.json` (`current_signature`), not from the recent API, so the station's schedule and missing-art count drive refreshes. Sparse clone of `frame/` only. Guide: `docs/frame-zero-w.md`.
-- Memory on the 3A+ while Chromium captures has to be checked on the hardware (commands in the guide).
+- Tested on the hardware (2026-12): publish on the 3A+ (memory check passed, analysis stays up) and the Zero W following it.
 
 ## Illustrations workflow
 
