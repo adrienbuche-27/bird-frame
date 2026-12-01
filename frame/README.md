@@ -66,7 +66,13 @@ Pick how the frame gets its birds:
 
 # Bird mic hosted at a public URL: point the frame straight at it.
 ./install.sh --image-url https://bird.onethreenine.net/frame.png?k=YOUR_FRAME_KEY
+
+# Frame Pi that cannot run a browser (Pi Zero W): the station renders for it.
+./install.sh --publish                                  # on the BirdNET-Pi station
+./install.sh --from-station http://birdnet.local        # on the frame Pi
 ```
+
+The last pair is for a Pi Zero W (ARMv6, no Chromium): see [Frame on a Pi Zero W](../docs/frame-zero-w.md).
 
 Each one enables SPI + I2C, installs the deps and a systemd timer, writes `~/.birdframe/config.toml`, and reboots once to bring SPI up. Full options live in [`config.example.toml`](config.example.toml). The station ID is the public number at the end of a BirdWeather station-page URL, not its upload token. ZIP mode summarizes nearby stations and can use fallbacks; station mode shows only that station and fails rather than substituting another source.
 

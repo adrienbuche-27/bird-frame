@@ -69,7 +69,24 @@ def verify(path, mode, station=None, zip_code=None, image_url=None):
         and (not image_value or isinstance(image_value, str))
     )
     selected_image = image_url_value or image_value
+    publish_dir = data.get("publish_dir")
+    publishing = isinstance(publish_dir, str) and bool(publish_dir.strip())
 
+    if mode == "publish":
+        return (
+            species_source == ""
+            and not active_station
+            and not active_zip
+            and not active_image_url
+            and not active_image
+            and data.get("shoot") is True
+            and _http_url(data.get("base_url"))
+            and publishing
+        )
+    if publish_dir not in (None, "") and not publishing:
+        return False
+    if publishing:  # a publishing station is never also a panel frame
+        return False
     if mode == "local":
         local_capture = (
             data.get("shoot") is True
@@ -124,7 +141,7 @@ def verify(path, mode, station=None, zip_code=None, image_url=None):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("config", type=Path)
-    parser.add_argument("--mode", required=True, choices=("local", "image", "birdweather"))
+    parser.add_argument("--mode", required=True, choices=("local", "image", "birdweather", "publish"))
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--station-id")
     source.add_argument("--zip")
