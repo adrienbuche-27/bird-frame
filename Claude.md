@@ -76,6 +76,14 @@ Full guide: [`docs/field-recordings.md`](docs/field-recordings.md). Tested on `t
 - **Map page** (menu → **map**, `/#admin=field`): Leaflet 1.9.4 from unpkg with SRI hashes, OpenStreetMap tiles. The site is `no-referrer`, but OSM blocks tiles without a Referer, so only the tile layer uses `referrerPolicy: 'strict-origin-when-cross-origin'`. "Use my position" is greyed out over plain `http://` (browsers only geolocate on secure pages).
 - **Atlas:** a fifth sort button (map pin, `data-sort="elsewhere"`), visible only while admin is unlocked; no time window applies. The postcard lists each detection with place, date, confidence and an `<audio>` clip (`field.php?action=audio&id=N#t=start,end`). Locking admin hides the button, drops the data and closes an open elsewhere postcard.
 
+## Two-Pi setup (station + Pi Zero W frame)
+
+The owner moved to two Pis: **`lili-birds`** (Pi 3A+, 512 MB, Raspberry Pi OS Lite 64-bit **Bookworm**, user `lbuche`) runs the station, and a **Pi Zero W** (ARMv6, no Chromium) drives the Waveshare panel. `traffic-pi` is retired. Trixie broke the BirdNET-Pi installer's assumptions (no `dphys-swapfile`), so stay on Bookworm. The checkout must be named `~/BirdNET-Pi` (about 40 scripts use that path); it was cloned from the fork and installed with `scripts/install_birdnet.sh`, not the upstream `newinstaller.sh`, which clones upstream.
+
+- **Station:** `frame/install.sh --publish` writes `publish_dir` (`<EXTRACTED>/frame`, served by Caddy's catch-all at `/frame/`), `shoot_dsf = 1`, `schedule = "sun"`, and adds `Nice=19`, `IOSchedulingClass=idle`, `OOMScoreAdjust=800` to the unit. `display.py` captures as usual, then `publish_frame` writes `frame.png` and then `frame.json` (`signature`, `rendered_at`, size) atomically instead of pushing to a panel.
+- **Zero W:** `install.sh --from-station http://<station>` (image mode) writes `image_url` and `image_signature_url` and a 5-minute timer. `display.py` takes the signature from `frame.json` (`current_signature`), not from the recent API, so the station's schedule and missing-art count drive refreshes. Sparse clone of `frame/` only. Guide: `docs/frame-zero-w.md`.
+- Memory on the 3A+ while Chromium captures has to be checked on the hardware (commands in the guide).
+
 ## Illustrations workflow
 
 Full guide: [`docs/custom-illustrations.md`](docs/custom-illustrations.md).

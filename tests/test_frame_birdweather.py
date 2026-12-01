@@ -275,7 +275,7 @@ class FrameInstallerTests(unittest.TestCase):
         frame.mkdir()
         (frame / "systemd").mkdir()
         for name in ("install.sh", "requirements-frame.txt", "requirements-waveshare.txt",
-                     "birdweather.py", "config_contract.py", "birdframe-names"):
+                     "requirements-shoot.txt", "birdweather.py", "config_contract.py", "birdframe-names"):
             shutil.copy2(FRAME / name, frame / name)
         for name in ("birdframe.service", "birdframe.timer"):
             shutil.copy2(FRAME / "systemd" / name, frame / "systemd" / name)
@@ -283,9 +283,12 @@ class FrameInstallerTests(unittest.TestCase):
         bin_dir = root / "bin"
         bin_dir.mkdir()
         sudo = bin_dir / "sudo"
+        # Record what the installer writes through sudo tee (systemd units).
         sudo.write_text(
             "#!/usr/bin/env bash\n"
-            "if [ \"${1:-}\" = tee ]; then cat >/dev/null; fi\n"
+            "if [ \"${1:-}\" = tee ]; then shift; [ \"${1:-}\" = -a ] && shift\n"
+            "  printf '== %s\\n' \"$1\" >> \"$BIRDFRAME_TEST_SUDO_LOG\"; cat >> \"$BIRDFRAME_TEST_SUDO_LOG\"; fi\n"
+            "if [ \"${1:-}\" = reboot ]; then echo REBOOT >> \"$BIRDFRAME_TEST_SUDO_LOG\"; fi\n"
             "exit 0\n",
             encoding="utf-8",
         )
@@ -336,8 +339,11 @@ class FrameInstallerTests(unittest.TestCase):
             config_dir = home / ".birdframe"
             config_dir.mkdir()
             (config_dir / "config.toml").write_text(existing, encoding="utf-8")
+        self.sudo_log = home.parent / "sudo.log"
+        self.sudo_log.write_text("", encoding="utf-8")
         env = dict(os.environ, HOME=str(home), USER="reviewer",
                    BIRDFRAME_TEST_REAL_PYTHON=self.config_python,
+                   BIRDFRAME_TEST_SUDO_LOG=str(self.sudo_log),
                    PATH=str(bin_dir) + os.pathsep + os.environ.get("PATH", ""))
         env.update(extra_env or {})
         result = subprocess.run(
@@ -480,8 +486,8 @@ class FrameInstallerTests(unittest.TestCase):
         self.assertEqual(unchanged, malformed_zip)
 
         ineffective_image = ('# birdframe-mode: image\n'
-                              'image_url = "https://bird.example/frame.png"\n'
-                              'shoot = true\n')
+                             'image_url = "https://bird.example/frame.png"\n'
+                             'shoot = true\n')
         result, unchanged = self.run_install(
             "--image-url", "https://bird.example/frame.png", existing=ineffective_image)
         self.assertNotEqual(result.returncode, 0, result.stdout)
@@ -652,6 +658,93 @@ class FrameInstallerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertEqual(config, existing)
         self.assertIn('does not set panel = "waveshare_7in3e"', result.stdout)
+
+    # --- a station rendering for a frame Pi without a browser (Pi Zero W) ---
+    def test_publish_mode_sets_up_the_station_without_panel_or_reboot(self):
+        result, config = self.run_install(
+            "--publish", extra_env={"BIRDFRAME_PUBLISH_DIR": "/home/reviewer/BirdSongs/Extracted/frame"})
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("# birdframe-mode: publish", config)
+        self.assertIn('publish_dir = "/home/reviewer/BirdSongs/Extracted/frame"', config)
+        self.assertIn("shoot = true", config)
+        self.assertIn("shoot_dsf = 1", config)
+        self.assertIn('base_url = "http://localhost"', config)
+        self.assertIn('schedule = "sun"', config)
+        self.assertNotIn("panel =", config)
+        self.assertIn("Publish mode: no panel", result.stdout)
+        self.assertNotIn("Enabling SPI", result.stdout)
+        self.assertIn("Playwright + Chromium", result.stdout)
+        self.assertIn("--from-station http://", result.stdout)
+        units = self.sudo_log.read_text(encoding="utf-8")
+        # The capture yields to the BirdNET analysis on the shared Pi.
+        self.assertIn("Nice=19", units)
+        self.assertIn("IOSchedulingClass=idle", units)
+        self.assertIn("OOMScoreAdjust=800", units)
+        self.assertNotIn("REBOOT", units)
+
+        again, unchanged = self.run_install(
+            "--publish", existing=config,
+            extra_env={"BIRDFRAME_PUBLISH_DIR": "/home/reviewer/BirdSongs/Extracted/frame"})
+        self.assertEqual(again.returncode, 0, again.stdout)
+        self.assertEqual(unchanged, config)
+        # A publishing station is not a local panel frame, and the reverse.
+        local, unchanged = self.run_install(existing=config)
+        self.assertNotEqual(local.returncode, 0, local.stdout)
+        self.assertEqual(unchanged, config)
+        publish, unchanged = self.run_install(
+            "--publish", existing='base_url = "http://birdnet.local"\nshoot = true\n')
+        self.assertNotEqual(publish.returncode, 0, publish.stdout)
+
+    def test_publish_mode_takes_no_panel_or_source(self):
+        for args in (("--publish", "--panel", "waveshare_7in3e"),
+                     ("--publish", "--image-url", "http://x.local/frame.png"),
+                     ("--publish", "--from-station", "http://x.local"),
+                     ("--publish", "--station-id", "314")):
+            with self.subTest(args=args):
+                result, config = self.run_install(*args)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertNotIn("1/5", result.stdout)
+                self.assertEqual(config, "")
+
+    def test_publish_folder_must_be_a_plain_path(self):
+        result, config = self.run_install("--publish", extra_env={"BIRDFRAME_PUBLISH_DIR": "/tmp/a b"})
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(config, "")
+
+    def test_from_station_follows_the_published_frame(self):
+        result, config = self.run_install(
+            "--from-station", "http://lili-birds.local/", "--panel", "waveshare_7in3e",
+            extra_env=self.boot_config("dtparam=spi=on\n"))
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn('image_url = "http://lili-birds.local/frame/frame.png"', config)
+        self.assertIn('image_signature_url = "http://lili-birds.local/frame/frame.json"', config)
+        self.assertIn('base_url = "http://lili-birds.local"', config)
+        self.assertIn("shoot = false", config)
+        self.assertIn('panel = "waveshare_7in3e"', config)
+        self.assertNotIn("schedule", config)  # the station decides the window
+        self.assertNotIn("Playwright", result.stdout)  # no browser on the frame Pi
+        units = self.sudo_log.read_text(encoding="utf-8")
+        self.assertIn("OnUnitActiveSec=5min", units)
+        self.assertNotIn("OnUnitActiveSec=15min", units)
+        self.assertIn("checks every 5 min", result.stdout)
+
+        again, unchanged = self.run_install(
+            "--from-station", "http://lili-birds.local", "--panel", "waveshare_7in3e",
+            existing=config, extra_env=self.boot_config(""))
+        self.assertEqual(again.returncode, 0, again.stdout)
+        self.assertEqual(unchanged, config)
+
+    def test_from_station_needs_a_bare_station_address(self):
+        for value in ("lili-birds.local", "http://lili-birds.local/frame/frame.png",
+                      "http://bad host", "ftp://lili-birds.local"):
+            with self.subTest(value=value):
+                result, config = self.run_install("--from-station", value)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertNotIn("1/5", result.stdout)
+                self.assertEqual(config, "")
+        both, config = self.run_install(
+            "--from-station", "http://lili-birds.local", "--image-url", "http://x.local/f.png")
+        self.assertNotEqual(both.returncode, 0, both.stdout)
 
 
 if __name__ == "__main__":

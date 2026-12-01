@@ -49,10 +49,18 @@ DEFAULTS = {
     "hours": 24,
     "image": "",            # local PNG written by the shooter
     "image_url": "",        # or a published screenshot URL
+    # With image_url: the publisher's frame.json, whose signature says when the
+    # image changed (written by a station in publish mode, see publish_dir).
+    "image_signature_url": "",
+    # Publish mode (a station rendering for a frame Pi without a browser, such
+    # as a Pi Zero W): write the capture and its signature to this folder
+    # instead of driving a panel.
+    "publish_dir": "",
     "shoot": False,         # or capture inline (needs a browser; the 3 A+ and Zero 2 W both handle it)
     "shoot_title": None, "shoot_subtitle": None,
     "shoot_headline_px": 42, "shoot_eyebrow_px": 18, "shoot_lowercase": False,
     "shoot_mat": 0.04, "shoot_small_floor": 0.04, "shoot_count_exp": 0.65,
+    "shoot_dsf": 2,         # capture scale; 1 is plenty for the 7.3" panel and halves the browser's memory
     "bird_names": False,
     "mat": 0.0,             # extra global shrink of the content inside the A5 opening
     "opening": 0.7071,      # opening height as a panel fraction; 0.7071 preserves A5
@@ -187,6 +195,54 @@ def fetch_species(cfg, auth=None):
             return birdweather.species_for_station(value, days=cfg["bw_days"])
         return birdweather.species_for_zip(value, country=cfg["bw_country"], days=cfg["bw_days"])
     return fetch_recent(cfg["base_url"], cfg["hours"], cfg["timeout"], auth)
+
+
+# --- publish ----------------------------------------------------------------
+# A station in publish mode renders the frame for a frame Pi that cannot run a
+# browser. It writes frame.png, then frame.json carrying the signature of the
+# birds in that image. The frame Pi compares signatures, fetches the PNG only
+# when it changed, and lays it out for its own panel as for any image_url.
+SIGNATURE_RE = re.compile(r"^[A-Za-z0-9_:|.-]{1,128}$")
+
+
+def _write_atomic(path, data):
+    folder = os.path.dirname(path)
+    tmp = os.path.join(folder, "." + os.path.basename(path) + ".tmp")
+    with open(tmp, "wb") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    os.chmod(tmp, 0o644)  # the web server reads it through the owner's group
+    os.replace(tmp, path)
+
+
+def publish_frame(folder, img, sig, when):
+    """Write frame.png, then frame.json: a reader that sees the new signature
+    always finds the matching image already in place."""
+    folder = os.path.expanduser(folder)
+    os.makedirs(folder, mode=0o755, exist_ok=True)
+    buf = io.BytesIO()
+    img.save(buf, "PNG", optimize=True)
+    data = buf.getvalue()
+    if not sig:  # no species list to sign (--no-signature): sign the pixels
+        sig = "png:" + hashlib.sha256(data).hexdigest()[:16]
+    _write_atomic(os.path.join(folder, "frame.png"), data)
+    meta = {"signature": sig, "rendered_at": datetime.fromtimestamp(when).astimezone().isoformat(timespec="seconds"),
+            "width": img.width, "height": img.height}
+    _write_atomic(os.path.join(folder, "frame.json"), (json.dumps(meta) + "\n").encode())
+    return sig
+
+
+def fetch_published_signature(url, timeout, auth=None):
+    req = urllib.request.Request(url, headers={"User-Agent": "AvianVisitors-frame/1.0", "Cache-Control": "no-cache"})
+    if auth:
+        req.add_header("Authorization", auth)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        data = json.loads(r.read(64_000))
+    sig = data.get("signature") if isinstance(data, dict) else None
+    if not isinstance(sig, str) or not SIGNATURE_RE.match(sig):
+        raise ValueError("published frame.json has no valid signature")
+    return sig
 
 
 # --- image ------------------------------------------------------------------
@@ -579,7 +635,7 @@ def obtain_image(cfg, species=None, *, capture=None, dims=None):
         os.makedirs(os.path.dirname(out), exist_ok=True)
         shoot(cfg["base_url"], out, title=cfg["shoot_title"], subtitle=cfg["shoot_subtitle"],
               headline_px=cfg["shoot_headline_px"], eyebrow_px=cfg["shoot_eyebrow_px"],
-              lowercase=cfg["shoot_lowercase"], mat=cfg["shoot_mat"],
+              lowercase=cfg["shoot_lowercase"], mat=cfg["shoot_mat"], dsf=cfg["shoot_dsf"],
               small_floor=cfg["shoot_small_floor"], count_exp=cfg["shoot_count_exp"], timeout_ms=cfg["timeout"] * 1000,
               user=cfg["basic_user"], password=cfg["basic_pass"], window_hours=cfg["hours"],
               bird_names=cfg["bird_names"], capture=capture,
@@ -597,6 +653,31 @@ def obtain_image(cfg, species=None, *, capture=None, dims=None):
     return get_image(src, cfg["timeout"], _auth(cfg))
 
 
+def current_signature(cfg, dims):
+    """(species, signature) of what the frame would show now."""
+    if cfg.get("image_signature_url") and cfg.get("image_url") and not cfg["shoot"]:
+        # The publisher decided the window and the schedule; trust its signature.
+        return None, fetch_published_signature(cfg["image_signature_url"], cfg["timeout"], _auth(cfg))
+    species = fetch_species(cfg, _auth(cfg))
+    return species, signature(species, signature_scope(cfg, species, dims))
+
+
+def publication_missing(cfg):
+    """A publishing station whose frame.json is gone renders again at once."""
+    folder = cfg.get("publish_dir")
+    return bool(folder) and not os.path.exists(os.path.join(os.path.expanduser(folder), "frame.json"))
+
+
+def publish_and_record(cfg, shot, sig, now):
+    try:
+        sig = publish_frame(cfg["publish_dir"], shot, sig, now)
+    except Exception as e:
+        print(f"could not publish the frame: {e}", file=sys.stderr)  # keep the last published one
+        return
+    save_state(cfg["state"], sig, now)
+    print("frame published")
+
+
 def run(cfg, preview=None, force=False, use_signature=True, mat_box=False):
     now = time.time()
     cfg = scheduled(cfg)
@@ -606,12 +687,12 @@ def run(cfg, preview=None, force=False, use_signature=True, mat_box=False):
     dims = art_index(cfg)
     if use_signature:
         try:
-            species = fetch_species(cfg, _auth(cfg))
-            sig = signature(species, signature_scope(cfg, species, dims))
+            species, sig = current_signature(cfg, dims)
         except Exception as e:
             print(f"signature fetch failed: {e}", file=sys.stderr)  # treat as no change
     heal_due = now - state.get("last_refresh", 0) >= cfg["heal_hours"] * 3600
     changed = (not use_signature) or (sig is not None and sig != state.get("signature"))
+    changed = changed or publication_missing(cfg)
     if not force and not preview:
         if in_quiet_hours(cfg, datetime.now().hour):
             print("quiet hours; skip")
@@ -624,13 +705,16 @@ def run(cfg, preview=None, force=False, use_signature=True, mat_box=False):
 
     try:
         capture = {}
-        img = fit_panel(obtain_image(cfg, species, capture=capture, dims=dims))
+        shot = obtain_image(cfg, species, capture=capture, dims=dims)
         if "species" in capture:
             sig = signature(capture["species"], signature_scope(cfg, capture["species"], dims))
     except Exception as e:
         print(f"could not get image: {e}", file=sys.stderr)  # keep last panel image
         return
-    img = mat_and_center(img, cfg["mat"], cfg["opening"])
+    if cfg.get("publish_dir") and not preview:
+        publish_and_record(cfg, shot, sig, now)
+        return
+    img = mat_and_center(fit_panel(shot), cfg["mat"], cfg["opening"])
     if preview:
         out = quantize_spectra6(img)
         if mat_box:

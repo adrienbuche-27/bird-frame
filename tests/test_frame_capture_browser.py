@@ -653,3 +653,54 @@ def test_missing_illustrations_counted_in_frame_subtitle(shooter, station, tmp_p
     state["unillustrated"] = []
     display.run(cfg, force=True)
     assert headings[-1] == "Dernière heure"
+
+
+def test_station_publishes_and_frame_pi_follows(shooter, station, tmp_path, monkeypatch):
+    """A station in publish mode renders with the real browser; a frame Pi
+    without one (Pi Zero W) follows it over HTTP through frame.json."""
+    import sys
+    url, _started, state, _bird = station
+    state.update(release_after=0, unillustrated=["Nonexistus primus"])
+    spec = importlib.util.spec_from_file_location("publish_display_browser", ROOT / "frame/display.py")
+    display = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(display)
+    monkeypatch.setitem(sys.modules, "shoot", shooter)
+    published = tmp_path / "Extracted" / "frame"
+    station_cfg = dict(display.DEFAULTS, shoot=True, base_url=url, cache=str(tmp_path / "station"),
+                       state=str(tmp_path / "station" / "state.json"), timeout=15,
+                       shoot_dsf=1, publish_dir=str(published), shoot_subtitle="Dernière heure")
+    display.run(station_cfg)
+    meta = json.loads((published / "frame.json").read_text())
+    with Image.open(published / "frame.png") as png:
+        assert png.size == (600, 800)  # shoot_dsf = 1
+    first_sig = meta["signature"]
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(
+        type("Quiet", (http.server.SimpleHTTPRequestHandler,), {"log_message": lambda *a: None}),
+        directory=str(published.parent)))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        base = f"http://127.0.0.1:{server.server_port}/frame"
+        pushed = []
+        frame = importlib.util.module_from_spec(
+            importlib.util.spec_from_file_location("follow_display_browser", ROOT / "frame/display.py"))
+        frame.__spec__.loader.exec_module(frame)
+        monkeypatch.setattr(frame, "push_panel", lambda img, *a: pushed.append(img))
+        monkeypatch.setattr(frame, "fetch_species", lambda *a: (_ for _ in ()).throw(AssertionError("no species API")))
+        frame_cfg = dict(frame.DEFAULTS, shoot=False, image_url=base + "/frame.png",
+                         image_signature_url=base + "/frame.json", cache=str(tmp_path / "zero"),
+                         state=str(tmp_path / "zero" / "state.json"), timeout=5, opening=0.98)
+        frame.run(frame_cfg)
+        assert len(pushed) == 1 and pushed[0].size == (frame.PANEL_W, frame.PANEL_H)
+        frame.run(frame_cfg)
+        assert len(pushed) == 1  # same signature: nothing fetched or redrawn
+
+        # The station sees the bird illustrated (here: gone) and publishes again.
+        state["unillustrated"] = []
+        display.run(station_cfg)
+        assert json.loads((published / "frame.json").read_text())["signature"] != first_sig
+        frame.run(frame_cfg)
+        assert len(pushed) == 2
+    finally:
+        server.shutdown()
+        server.server_close()
