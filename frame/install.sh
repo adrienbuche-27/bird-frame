@@ -246,6 +246,19 @@ fi
 echo "2/5  Installing system packages (build tools to compile spidev, libatlas3-base for numpy)..."
 sudo apt-get update -qq
 sudo apt-get install -y python3-venv python3-dev build-essential libatlas3-base
+# On 32-bit Raspberry Pi OS (Pi Zero W) pip takes Pillow from piwheels, built
+# against the system image libraries rather than bundling them: without these,
+# "import PIL" fails with e.g. libopenjp2.so.7 missing. Only packages this
+# release knows are requested.
+case "$(uname -m)" in
+  armv6l|armv7l)
+    PIL_LIBS=()
+    for pkg in libopenjp2-7 libtiff6 libxcb1 liblcms2-2 libwebpdemux2 libwebpmux3; do
+      if apt-cache show "$pkg" >/dev/null 2>&1; then PIL_LIBS+=("$pkg"); fi
+    done
+    if [ "${#PIL_LIBS[@]}" -gt 0 ]; then sudo apt-get install -y "${PIL_LIBS[@]}"; fi
+    ;;
+esac
 
 echo "3/5  Creating venv and installing Python deps..."
 python3 -m venv .venv

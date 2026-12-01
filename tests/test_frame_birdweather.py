@@ -289,6 +289,7 @@ class FrameInstallerTests(unittest.TestCase):
             "if [ \"${1:-}\" = tee ]; then shift; [ \"${1:-}\" = -a ] && shift\n"
             "  printf '== %s\\n' \"$1\" >> \"$BIRDFRAME_TEST_SUDO_LOG\"; cat >> \"$BIRDFRAME_TEST_SUDO_LOG\"; fi\n"
             "if [ \"${1:-}\" = reboot ]; then echo REBOOT >> \"$BIRDFRAME_TEST_SUDO_LOG\"; fi\n"
+            "if [ \"${1:-}\" = apt-get ]; then echo \"APT $*\" >> \"$BIRDFRAME_TEST_SUDO_LOG\"; fi\n"
             "exit 0\n",
             encoding="utf-8",
         )
@@ -346,6 +347,8 @@ class FrameInstallerTests(unittest.TestCase):
                    BIRDFRAME_TEST_SUDO_LOG=str(self.sudo_log),
                    PATH=str(bin_dir) + os.pathsep + os.environ.get("PATH", ""))
         env.update(extra_env or {})
+        if "PATH_PREFIX" in env:  # tools that must shadow the fake bin dir too
+            env["PATH"] = env.pop("PATH_PREFIX").split(os.pathsep)[0] + os.pathsep + env["PATH"]
         result = subprocess.run(
             ["bash", str(frame / "install.sh"), *args],
             cwd=frame,
@@ -733,6 +736,27 @@ class FrameInstallerTests(unittest.TestCase):
             existing=config, extra_env=self.boot_config(""))
         self.assertEqual(again.returncode, 0, again.stdout)
         self.assertEqual(unchanged, config)
+
+    def test_32_bit_pi_gets_the_image_libraries_pillow_needs(self):
+        extra = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, extra)
+        (extra / "uname").write_text("#!/usr/bin/env bash\necho armv6l\n", encoding="utf-8")
+        # This release knows every library but libwebpmux3.
+        (extra / "apt-cache").write_text(
+            "#!/usr/bin/env bash\n[ \"$2\" = libwebpmux3 ] && exit 100\nexit 0\n", encoding="utf-8")
+        for tool in ("uname", "apt-cache"):
+            (extra / tool).chmod(0o755)
+        path = str(extra) + os.pathsep + os.environ.get("PATH", "")
+        result, _config = self.run_install(
+            "--from-station", "http://lili-birds.local", "--panel", "waveshare_7in3e",
+            extra_env=dict(self.boot_config(""), PATH_PREFIX=path))
+        self.assertEqual(result.returncode, 0, result.stdout)
+        apt = [line for line in self.sudo_log.read_text(encoding="utf-8").splitlines() if line.startswith("APT ")]
+        self.assertIn("APT apt-get install -y libopenjp2-7 libtiff6 libxcb1 liblcms2-2 libwebpdemux2", apt)
+
+        _result, _config = self.run_install("--from-station", "http://lili-birds.local")
+        apt = self.sudo_log.read_text(encoding="utf-8")
+        self.assertNotIn("libopenjp2-7", apt)  # 64-bit Pillow wheels bundle their libraries
 
     def test_from_station_needs_a_bare_station_address(self):
         for value in ("lili-birds.local", "http://lili-birds.local/frame/frame.png",
