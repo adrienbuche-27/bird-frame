@@ -14,6 +14,20 @@ shoot = true
 # Or read a PNG a sibling process drops next to us:
 # image = "~/.birdframe/frame.png"
 
+# Frame Pi without a browser (a Pi Zero W): the station renders and publishes
+# the image (publish mode, below) and this Pi follows it. install.sh
+# --from-station <URL> writes these; the station decides window, schedule and
+# bird names, this Pi only lays the image out for its panel.
+# shoot = false
+# image_url = "http://birds.local/frame/frame.png"
+# image_signature_url = "http://birds.local/frame/frame.json"
+
+# Publish mode, on the BirdNET-Pi station (install.sh --publish): render the
+# frame and write frame.png + frame.json to this folder (inside the web root, so
+# it is served at /frame/) instead of driving a panel.
+# publish_dir = "~/BirdSongs/Extracted/frame"
+# shoot_dsf = 1        # capture scale: 1 is enough for the 7.3" panel and uses less memory (default 2)
+
 # Or render from BirdWeather, no mic. Choose one locator. The panel still
 # refreshes only when that source's top birds change:
 # species_source = "birdweather"
@@ -33,6 +47,10 @@ bird_names = false       # run `birdframe-names on` to show them
 # shoot_headline_px = 42
 # shoot_eyebrow_px = 18
 # shoot_lowercase = false
+# A line under the subtitle when birds in the window have no illustration yet
+# ({n} is the count; nothing shows when every bird is drawn). "" turns it off.
+# missing_label = "+ {n} oiseaux non illustrés"
+# missing_label_one = "+ {n} oiseau non illustré"
 # shoot_mat = 0.04
 # shoot_small_floor = 0.04
 # shoot_count_exp = 0.65   # tile size vs call count; higher = the loudest birds dominate more

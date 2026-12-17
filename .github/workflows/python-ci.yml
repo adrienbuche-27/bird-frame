@@ -12,7 +12,8 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python-version: ["3.9", "3.11", "3.13"]
+        # 3.9 is end of life and no longer on the hosted runners; the Pis run 3.11.
+        python-version: ["3.11", "3.13"]
 
     steps:
       - name: Checkout
