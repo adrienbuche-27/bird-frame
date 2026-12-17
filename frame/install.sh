@@ -381,10 +381,15 @@ sed "s|/home/monalisa/AvianVisitors/frame|$FRAME|g; s|/home/monalisa|$HOME|g; s|
 if [ "$MODE" = birdweather ] && [ -n "$EBIRD_KEY" ]; then
   echo "Environment=EBIRD_API_KEY=$EBIRD_KEY" | sudo tee -a /etc/systemd/system/birdframe.service >/dev/null
 fi
-# On a station the capture shares the Pi with the BirdNET analysis: run it at the
-# lowest priority, and if memory runs out let the browser go, not the analysis.
+# On a station the capture shares the Pi with the BirdNET analysis: low CPU
+# priority, and if memory runs out let the browser go, not the analysis. Disk
+# access stays best-effort (lowest level), not idle: the analysis writes a file
+# every few seconds and a 512 MB Pi swaps, so an idle-class capture never got
+# the SD card and was killed at the start timeout. A slow Pi also needs longer
+# than the panel frames' 5 minutes to render.
 if [ "$MODE" = publish ]; then
-  printf '%s\n' 'Nice=19' 'IOSchedulingClass=idle' 'OOMScoreAdjust=800' \
+  printf '%s\n' 'Nice=19' 'IOSchedulingClass=best-effort' 'IOSchedulingPriority=7' \
+    'OOMScoreAdjust=800' 'TimeoutStartSec=900' \
     | sudo tee -a /etc/systemd/system/birdframe.service >/dev/null
 fi
 # Checking a station's frame.json costs a few bytes, so look every 5 minutes.

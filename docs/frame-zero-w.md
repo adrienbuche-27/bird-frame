@@ -33,7 +33,8 @@ reboot), writes `~/.birdframe/config.toml` in publish mode with
 already serves: open `http://<station>.local/frame/frame.png` to see the
 current image.
 
-The capture runs at the lowest CPU and disk priority, captures at half scale
+The capture runs at the lowest CPU priority and the lowest best-effort disk
+priority, may take up to 15 minutes, captures at half scale
 (`shoot_dsf = 1`, plenty for the 7.3" panel), and if memory runs out the
 browser is stopped rather than the BirdNET analysis.
 

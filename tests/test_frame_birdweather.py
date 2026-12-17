@@ -681,7 +681,12 @@ class FrameInstallerTests(unittest.TestCase):
         units = self.sudo_log.read_text(encoding="utf-8")
         # The capture yields to the BirdNET analysis on the shared Pi.
         self.assertIn("Nice=19", units)
-        self.assertIn("IOSchedulingClass=idle", units)
+        # Lowest best-effort disk priority: an idle-class capture starves
+        # behind the analysis' writes and swap on a 512 MB station.
+        self.assertIn("IOSchedulingClass=best-effort", units)
+        self.assertIn("IOSchedulingPriority=7", units)
+        self.assertNotIn("IOSchedulingClass=idle", units)
+        self.assertIn("TimeoutStartSec=900", units)
         self.assertIn("OOMScoreAdjust=800", units)
         self.assertNotIn("REBOOT", units)
 
