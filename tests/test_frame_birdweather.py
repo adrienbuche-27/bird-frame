@@ -290,6 +290,7 @@ class FrameInstallerTests(unittest.TestCase):
             "  printf '== %s\\n' \"$1\" >> \"$BIRDFRAME_TEST_SUDO_LOG\"; cat >> \"$BIRDFRAME_TEST_SUDO_LOG\"; fi\n"
             "if [ \"${1:-}\" = reboot ]; then echo REBOOT >> \"$BIRDFRAME_TEST_SUDO_LOG\"; fi\n"
             "if [ \"${1:-}\" = apt-get ]; then echo \"APT $*\" >> \"$BIRDFRAME_TEST_SUDO_LOG\"; fi\n"
+            "if [ \"${1:-}\" = systemctl ] && [ \"${2:-}\" = disable ]; then echo \"DISABLE $*\" >> \"$BIRDFRAME_TEST_SUDO_LOG\"; fi\n"
             "exit 0\n",
             encoding="utf-8",
         )
@@ -702,6 +703,31 @@ class FrameInstallerTests(unittest.TestCase):
         publish, unchanged = self.run_install(
             "--publish", existing='base_url = "http://birdnet.local"\nshoot = true\n')
         self.assertNotEqual(publish.returncode, 0, publish.stdout)
+
+    def test_publish_mode_stops_the_stock_services_the_site_does_not_use(self):
+        extra = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, extra)
+        # This station has every service but birdnet_log.
+        (extra / "systemctl").write_text(
+            "#!/usr/bin/env bash\n[ \"$1\" = cat ] && [ \"$2\" = birdnet_log ] && exit 1\nexit 0\n", encoding="utf-8")
+        (extra / "systemctl").chmod(0o755)
+        result, _config = self.run_install(
+            "--publish", extra_env={"BIRDFRAME_PUBLISH_DIR": "/home/reviewer/BirdSongs/Extracted/frame",
+                                    "PATH_PREFIX": str(extra)})
+        self.assertEqual(result.returncode, 0, result.stdout)
+        disabled = [line.split()[-1] for line in self.sudo_log.read_text(encoding="utf-8").splitlines()
+                    if line.startswith("DISABLE ")]
+        self.assertEqual(disabled, ["birdnet_stats", "chart_viewer", "spectrogram_viewer",
+                                    "web_terminal", "livestream", "icecast2"])
+        for kept in ("birdnet_analysis", "birdnet_recording", "caddy"):
+            self.assertNotIn(kept, disabled)
+        self.assertIn("sudo systemctl enable --now livestream icecast2", result.stdout)
+
+        # A frame Pi never touches BirdNET services.
+        frame_result, _ = self.run_install(
+            "--from-station", "http://lili-birds.local", extra_env={"PATH_PREFIX": str(extra)})
+        self.assertEqual(frame_result.returncode, 0, frame_result.stdout)
+        self.assertNotIn("DISABLE", self.sudo_log.read_text(encoding="utf-8"))
 
     def test_publish_mode_takes_no_panel_or_source(self):
         for args in (("--publish", "--panel", "waveshare_7in3e"),

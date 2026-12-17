@@ -391,6 +391,20 @@ if [ "$MODE" = publish ]; then
   printf '%s\n' 'Nice=19' 'IOSchedulingClass=best-effort' 'IOSchedulingPriority=7' \
     'OOMScoreAdjust=800' 'TimeoutStartSec=900' \
     | sudo tee -a /etc/systemd/system/birdframe.service >/dev/null
+  # BirdNET-Pi also runs services only its stock pages use: the Streamlit stats,
+  # chart and spectrogram renderers, a web terminal and log viewer, and the live
+  # audio stream. On a 512 MB station they pushed the capture deep into swap
+  # (the browser could not load the local page in 3 minutes). The AvianVisitors
+  # site and the analysis need none of them. Re-enable one with
+  # sudo systemctl enable --now <name>.
+  echo "     Stopping BirdNET-Pi services the AvianVisitors site does not use (frees memory)..."
+  STOPPED=()
+  for unit in birdnet_stats chart_viewer spectrogram_viewer web_terminal birdnet_log livestream icecast2; do
+    if systemctl cat "$unit" >/dev/null 2>&1; then
+      sudo systemctl disable --now "$unit" >/dev/null 2>&1 || true
+      STOPPED+=("$unit")
+    fi
+  done
 fi
 # Checking a station's frame.json costs a few bytes, so look every 5 minutes.
 if [ -n "$SIGNATURE_URL" ]; then
@@ -443,6 +457,10 @@ DONE
 Installed. This station renders the frame every 15 min when the birds change and
 publishes it at http://$(hostname).local/frame/frame.png (files in $PUBLISH_DIR).
 On the frame Pi run: ./install.sh --from-station http://$(hostname).local --panel <panel>
+
+To leave memory for the capture, these BirdNET-Pi services were stopped and
+disabled: ${STOPPED[*]:-none}. Live listening from the site uses livestream and
+icecast2; turn it back on with: sudo systemctl enable --now livestream icecast2
 DONE
     ;;
   birdweather)

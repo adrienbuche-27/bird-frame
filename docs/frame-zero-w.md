@@ -38,6 +38,15 @@ priority, may take up to 15 minutes, captures at half scale
 (`shoot_dsf = 1`, plenty for the 7.3" panel), and if memory runs out the
 browser is stopped rather than the BirdNET analysis.
 
+It also stops and disables the BirdNET-Pi services that only the stock pages
+use: `birdnet_stats` (Streamlit), `chart_viewer`, `spectrogram_viewer`,
+`web_terminal`, `birdnet_log`, and the live audio stream (`livestream`,
+`icecast2`). On a 512 MB Pi 3A+ they pushed about 700 MB into swap, and the
+capture could not even load the local page. The AvianVisitors site and the
+analysis need none of them; the only feature lost is live listening, which
+`sudo systemctl enable --now livestream icecast2` brings back (at the cost of
+memory).
+
 **Check the memory once** on a 512 MB station (Pi 3A+), before leaving it
 alone. In one SSH session watch memory:
 
